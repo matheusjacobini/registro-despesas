@@ -1369,7 +1369,7 @@ var KEY='despesas.v1';
 var SCHEMA=7;
 var MAXPARC=24;      /* acima disso o app recusa: não é uso previsto */
 var MAXRETRO=24;     /* pendências de recorrência nunca olham além de 24 meses atrás */
-var BUILD='2026-10-19.1';   /* carimbo de versão, trocado a cada geração */
+var BUILD='2026-11-10.1';   /* carimbo de versão, trocado a cada geração */
 
 function el(h){var d=document.createElement('div');d.innerHTML=h.trim();return d.firstElementChild;}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(m){
@@ -3476,7 +3476,11 @@ function linhas(itens,comData){
     /* Numa parcela a segunda linha é curta de propósito e começa pelo que
        importa: o total e o prazo da compra. Sem isso é fácil ler R$ 80 de
        parcela como uma compra de R$ 80 — e o espaço é pouco, então o nome
-       da categoria sai (o emoji e a cor já a identificam). */
+       da categoria sai (o emoji e a cor já a identificam).
+       v43: a ordem é "R$ 480,00 em 6×", valor TOTAL primeiro. Antes saía
+       "6× de R$ 480,00", que em português quer dizer seis parcelas de 480 —
+       o número certo com a gramática errada. "N× de" fica reservado ao valor
+       da parcela, que é como o resto do app o usa. */
     if(e.dev){
       /* v25: a devolução de uma compra parcelada não é um lançamento solto —
          ela tem dono, e a linha diz qual. Sem isso as parcelas somem do futuro
@@ -3485,7 +3489,7 @@ function linhas(itens,comData){
                 ' de R$ '+brl(e.vt));
       if(comData)meta.push(diaLabel(e.d));
     }else if(e.pn>1){
-      meta.push(e.pn+'× de R$ '+brl(e.vt),'compra '+(+e.dc.slice(8))+' '+MESC[+e.dc.slice(5,7)-1]);
+      meta.push('R$ '+brl(e.vt)+' em '+e.pn+'×','compra '+(+e.dc.slice(8))+' '+MESC[+e.dc.slice(5,7)-1]);
       if(comData)meta.push(diaLabel(e.d));
     }else{
       meta.push(c.n);
