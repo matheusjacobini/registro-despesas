@@ -934,8 +934,13 @@ button:focus-visible,input:focus-visible,select:focus-visible,[tabindex]:focus-v
 .empty .eb{margin-top:6px;background:var(--tint-solid);color:#fff;border-radius:999px;padding:10px 20px;font-size:15px;font-weight:600}
 .empty.alert .e1{color:var(--danger)}
 
+/* v44: o toast estava em 60 e as folhas em 70/71 (véu) e 71 (folha). Todo aviso
+   que nascia com uma folha ainda aberta — "Recorrente atualizada", "Mês
+   reativado", "Recorrente encerrada", categoria excluída da lista… — ficava
+   ATRÁS dela: não aparecia e o "Desfazer" era inalcançável. Só se via o toast
+   quando tudo fechava. Sobe para 80, acima das folhas e abaixo do #boot (90). */
 #toast{
-  position:fixed;left:12px;right:12px;z-index:60;
+  position:fixed;left:12px;right:12px;z-index:80;
   bottom:calc(env(safe-area-inset-bottom,0px) + 74px);
   background:var(--card);border:.5px solid var(--line);border-radius:14px;
   box-shadow:0 8px 24px rgba(0,0,0,.22);
@@ -1369,7 +1374,7 @@ var KEY='despesas.v1';
 var SCHEMA=7;
 var MAXPARC=24;      /* acima disso o app recusa: não é uso previsto */
 var MAXRETRO=24;     /* pendências de recorrência nunca olham além de 24 meses atrás */
-var BUILD='2026-11-10.1';   /* carimbo de versão, trocado a cada geração */
+var BUILD='2026-12-03.1';   /* carimbo de versão, trocado a cada geração */
 
 function el(h){var d=document.createElement('div');d.innerHTML=h.trim();return d.firstElementChild;}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(m){
@@ -4128,10 +4133,21 @@ function folhaValor(titulo,cents,cfg,cb){
 function toast(t,s,btxt,fn){
   var old=document.getElementById('toast');if(old)old.remove();
   if(toastTimer)clearTimeout(toastTimer);
+  /* v44: a folha em que você ESTAVA quando o aviso nasceu. Enquanto o toast
+     ficava atrás das folhas, o "Desfazer" só era tocável com tudo fechado e
+     `render()` bastava. Agora ele é tocável por cima de uma lista aberta, e
+     desfazer sem redesenhá-la deixaria a lista dizendo o contrário dos dados
+     (a recorrência "encerrada" que já não está). É a folha de quando o aviso
+     nasceu, e não a de cima na hora do toque: se você abriu outra por cima
+     nesse meio-tempo, ela pode ter coisa digitada, e não é dela que se fala. */
+  var Ls=layers.querySelectorAll('.sheet'),onde=Ls.length?Ls[Ls.length-1]:null;
   var n=el('<div id="toast"><div><div class="tt">'+esc(t)+'</div><div class="ts">'+esc(s)+'</div></div></div>');
   if(btxt){
     var b=el('<button class="tu">'+esc(btxt)+'</button>');
-    b.onclick=function(){n.remove();fn();};
+    b.onclick=function(){
+      n.remove();fn();
+      if(onde&&onde.isConnected&&onde.repintar)onde.repintar();
+    };
     n.appendChild(b);
   }
   layers.appendChild(n);
@@ -4975,31 +4991,86 @@ function folhaMolde(r,base,pai){
         b.appendChild(wp);
         b.appendChild(el('<div class="hint">Reativar devolve o mês para a lista de pendentes.</div>'));
       }
+      /* v44: o que foi mexido neste formulário e ainda não foi salvo.
+         Encerrar, reativar e excluir gravam NA HORA e fecham este formulário
+         (ver `sair`), então o que estiver digitado aqui não vai junto — e
+         antes ia embora calado. A lista é medida contra o molde gravado, campo
+         a campo, e não por um "tocou em algo": trocar a categoria e voltar
+         para a mesma não é mudança. */
+      function naoSalvo(){
+        var L=[];
+        function se(c,rot){if(c)L.push(rot);}
+        se((fn.querySelector('input').value||'').trim()!==String(r.n||''),'nome');
+        se(t.cat!==r.cat,'categoria');
+        se(t.cat===r.cat&&(t.sub||null)!==(r.sub||null),'sub-categoria');
+        se((t.v||0)!==(r.v||0),'valor');
+        se(t.fixo!==(r.fixo!==false),'tipo de valor');
+        se(t.freq!==(r.freq||'mensal'),'frequência');
+        se(t.dia!==(parseInt(r.dia,10)||1),'dia');
+        se(t.freq==='anual'&&t.mes!==(parseInt(r.mes,10)||1),'mês');
+        se((payAtual||null)!==(r.pay||null),'pagamento');
+        se(etqAtual.slice().sort().join('|')!==(r.etq||[]).slice().sort().join('|'),'etiquetas');
+        se((ft.querySelector('input').value||'')!==(r.desc||''),'descrição');
+        return L;
+      }
+      /* v44 (opção A do ESTUDO_ACOES-RECORRENCIA_v1): concluir encerrar,
+         reativar ou excluir FECHA este formulário e volta para a lista, onde
+         a mudança aparece. Antes a folha de confirmação fechava sozinha e você
+         caía de volta aqui, com "Cancelar" e "Salvar" — a tela prometia uma
+         decisão pendente que já tinha sido gravada, e depois de excluir
+         mostrava uma recorrência que não existia mais. */
+      var conclui={aoConcluir:sair,naoSalvo:naoSalvo};
       var enc=el('<button class="btnfull sec" style="margin-top:12px">'+
         (r.ate?'Reativar a recorrência':'Encerrar recorrência')+'</button>');
       enc.onclick=function(){
         if(r.ate){
-          var antes2=r.ate;r.ate=null;
-          if(!salvar()){r.ate=antes2;return;}
-          sair();
-          toast('Recorrente reativada',r.n+' volta a ser cobrada','Desfazer',function(){
-            r.ate=antes2;salvar();render();});
-        }else{folhaEncerrar(r,pai||f);}
+          var reativar=function(){
+            var antes2=r.ate;r.ate=null;
+            if(!salvar()){r.ate=antes2;return;}
+            sair();
+            toast('Recorrente reativada',r.n+' volta a ser cobrada','Desfazer',function(){
+              r.ate=antes2;salvar();render();});
+          };
+          /* reativar não tinha confirmação e continua sem — só ganha uma
+             quando há algo digitado que se perderia */
+          var ns=naoSalvo();
+          if(ns.length)confirmar2('Reativar '+r.n+'?',avisoNaoSalvo(ns,'reativar'),
+            'Reativar a recorrência',false,reativar,f);
+          else reativar();
+        }else{folhaEncerrar(r,f,conclui);}
       };
       b.appendChild(enc);
       var del=el('<button class="btnfull dan">Excluir recorrência</button>');
-      del.onclick=function(){excluirMolde(r,pai||f);};
+      del.onclick=function(){excluirMolde(r,f,conclui);};
       b.appendChild(del);
     }
   },{acao:null,cancelar:'Cancelar'});
 }
 
-function folhaEncerrar(r,pai){
+/* v44: a frase do aviso de edição não salva, a mesma nas duas portas
+   (encerrar e reativar). `ns` vem de `naoSalvo()`, no formulário do molde. */
+function listaE(L){return L.length<2?L.join(''):(L.slice(0,-1).join(', ')+' e '+L[L.length-1]);}
+function avisoNaoSalvo(ns,verbo){
+  return 'Você mudou '+listaE(ns)+' e ainda não salvou. Ao '+verbo+', '+
+    (ns.length===1?'essa mudança é descartada':'essas mudanças são descartadas')+
+    '. Para mantê-'+(ns.length===1?'la':'las')+', volte e toque em Salvar antes.';
+}
+
+/* `pai`: a folha de onde esta nasceu — só decide se esta empilha (folhaSobre)
+   ou varre tudo (folha). `op.aoConcluir`: v44, quem chamou diz o que fazer
+   depois de gravar; o formulário do molde manda fechar a si mesmo e voltar
+   para a lista. `op.naoSalvo`: v44, o que está digitado no formulário e se
+   perderia. */
+function folhaEncerrar(r,pai,op){
+  op=op||{};
   var mk=mkey(hoje());
   var abertas=pendentes().filter(function(x){return x.rec===r.id;}).length;
   var conf=confirmadosDe(r.id);
+  var ns=op.naoSalvo?op.naoSalvo():[];
   function sair(){
-    if(pai){f.fechar();pai.repintar();}else{fecharFolhas();}
+    if(pai){f.fechar();}else{fecharFolhas();}
+    if(op.aoConcluir){op.aoConcluir();return;}
+    if(pai&&pai.repintar)pai.repintar();
     render();
   }
   var f=(pai?folhaSobre:folha)('Encerrar '+r.n+'?',function(b){
@@ -5032,6 +5103,13 @@ function folhaEncerrar(r,pai){
       '</b> na sua lista, intocados.'+
       (abertas?('<br>Há <b>'+abertas+(abertas===1?' pendência não confirmada':' pendências não confirmadas')+
         '</b> — ela'+(abertas===1?'':'s')+' some'+(abertas===1?'':'m')+' junto.'):'')+'</div>'));
+    if(ns.length){
+      /* v44: aviso, e não bloqueio nem gravação junto — decisão de 03/12.
+         Encerrar não é editar; gravar o que estava digitado seria surpresa. */
+      var av=el('<div class="hint avisoNaoSalvo" style="margin:0 0 14px"></div>');
+      av.textContent=avisoNaoSalvo(ns,'encerrar');
+      b.appendChild(av);
+    }
     var ok=el('<button class="btnfull">Encerrar</button>');
     ok.onclick=function(){
       var antes=r.ate;
@@ -5049,10 +5127,15 @@ function folhaEncerrar(r,pai){
   });
 }
 
-function excluirMolde(r,pai){
+function excluirMolde(r,pai,op){
+  op=op||{};
   var conf=confirmadosDe(r.id);
+  /* v44: sem aviso de edição não salva aqui, de propósito: o molde deixa de
+     existir, e o que estava digitado nele não teria onde ser guardado. */
   function sair(){
-    if(pai){f.fechar();pai.repintar();}else{fecharFolhas();}
+    if(pai){f.fechar();}else{fecharFolhas();}
+    if(op.aoConcluir){op.aoConcluir();return;}
+    if(pai&&pai.repintar)pai.repintar();
     render();
   }
   var f=(pai?folhaSobre:folha)('Excluir '+r.n+'?',function(b){
@@ -5062,7 +5145,7 @@ function excluirMolde(r,pai){
       'Para uma recorrência que simplesmente acabou, <b>encerrar</b> é melhor: guarda a '+
       'configuração e o histórico, e dá para reativar.</div>'));
     var enc=el('<button class="btnfull sec">Encerrar em vez de excluir</button>');
-    enc.onclick=function(){if(pai){f.fechar();}else{fecharFolhas();}folhaEncerrar(r,pai);};
+    enc.onclick=function(){if(pai){f.fechar();}else{fecharFolhas();}folhaEncerrar(r,pai,op);};
     b.appendChild(enc);
     var ok=el('<button class="btnfull dan">Excluir a recorrência</button>');
     ok.onclick=function(){
