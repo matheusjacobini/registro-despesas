@@ -1,0 +1,15 @@
+{
+  "name": "Despesas Vidro",
+  "short_name": "Vidro",
+  "description": "Registro e controle de despesas pessoais (versão paralela com o design system Vidro)",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#C7DDEC",
+  "theme_color": "#C7DDEC",
+  "lang": "pt-BR",
+  "icons": [
+    { "src": "icon180.png", "sizes": "180x180", "type": "image/png", "purpose": "any" }
+  ]
+}
