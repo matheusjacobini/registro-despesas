@@ -282,6 +282,12 @@ button:focus-visible,input:focus-visible,select:focus-visible,[tabindex]:focus-v
 .tab svg{width:22px;height:22px;stroke:currentColor;stroke-width:1.9;fill:none;stroke-linecap:round;stroke-linejoin:round}
 .tab span{font-size:11px;font-weight:500;letter-spacing:.01em}
 .tab[aria-selected="true"]{color:var(--tint)}
+/* v46: segurar a aba Registrar. Sem estas duas linhas o iOS seleciona o rótulo
+   ou mostra a lupa no meio do toque longo. O ícone encolhe enquanto você
+   segura: é o único retorno possível, porque o Safari não vibra. */
+.tab{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.tab .tw{transition:transform .45s ease-out}
+.tab.segurando .tw{transform:scale(.82)}
 /* v18: o aviso de pendência. Fica colado no ícone e não no rótulo, porque é do
    assunto que ele fala; e é posicionado sobre um invólucro do tamanho do ícone,
    senão a pílula empurraria a coluna e desalinharia a barra inteira. */
@@ -1384,7 +1390,7 @@ var SCHEMA=8;
 var MAXPARC=24;      /* acima disso o app recusa: não é uso previsto */
 var MAXRETRO=24;
 var MAXATAL=6;      /* v45: teto de lançamentos rápidos — seis cabem na folha sem rolar */     /* pendências de recorrência nunca olham além de 24 meses atrás */
-var BUILD='2026-12-20.1';   /* carimbo de versão, trocado a cada geração */
+var BUILD='2026-12-21.1';   /* carimbo de versão, trocado a cada geração */
 
 function el(h){var d=document.createElement('div');d.innerHTML=h.trim();return d.firstElementChild;}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(m){
@@ -2665,6 +2671,55 @@ function voltarPasso(){
   }else if(S.passo==='sub'){S.passo='cat';S.cat=null;}
   render();
 }
+/* v46: segurar a aba Registrar abre os lançamentos rápidos, de qualquer aba.
+   É o caminho de baixo, na altura do polegar; o raio do cabeçalho continua,
+   porque gesto escondido não se descobre sozinho. Pedido de 21/12, no lugar
+   de uma sexta aba (que não cabia: "Lançamentos" passa de 65pt).
+
+   450ms, a mesma ordem de grandeza do toque longo do iOS. Mexer o dedo mais de
+   10px cancela — é toque que escorregou, não intenção. */
+var SEGURAR_MS=450;
+/* O clique que segue o toque longo precisa morrer. Quando a folha abre, o dedo
+   ainda está na tela; ao soltar, o iOS pode entregar o clique ao que estiver
+   por baixo agora — o véu da folha, que FECHA a folha no clique. Este filtro
+   na fase de captura engole todo clique do momento em que a folha abre até
+   350ms depois de soltar. Um mecanismo só, para a aba e para o véu. */
+var engolirCliqueAte=0;
+document.addEventListener('click',function(e){
+  if(performance.now()<engolirCliqueAte){e.stopPropagation();e.preventDefault();}
+},true);
+function engolirCliqueAteSoltar(){
+  engolirCliqueAte=performance.now()+10000;   /* teto, se o "soltar" nunca vier */
+  function solta(){
+    document.removeEventListener('pointerup',solta,true);
+    document.removeEventListener('pointercancel',solta,true);
+    engolirCliqueAte=performance.now()+350;
+  }
+  document.addEventListener('pointerup',solta,true);
+  document.addEventListener('pointercancel',solta,true);
+}
+function segurarParaRapidos(b){
+  var tm=null,x0=0,y0=0;
+  function cancela(){if(tm){clearTimeout(tm);tm=null;}b.classList.remove('segurando');}
+  b.addEventListener('pointerdown',function(e){
+    if(e.button>0)return;
+    cancela();x0=e.clientX;y0=e.clientY;
+    b.classList.add('segurando');
+    tm=setTimeout(function(){
+      tm=null;b.classList.remove('segurando');
+      engolirCliqueAteSoltar();
+      fecharFolhas();folhaRapidos();
+    },SEGURAR_MS);
+  });
+  b.addEventListener('pointermove',function(e){
+    if(tm&&(Math.abs(e.clientX-x0)>10||Math.abs(e.clientY-y0)>10))cancela();
+  });
+  b.addEventListener('pointerup',cancela);
+  b.addEventListener('pointercancel',cancela);
+  /* clique direito no Mac e toque longo no Android abririam o menu do
+     navegador por cima da folha */
+  b.addEventListener('contextmenu',function(e){e.preventDefault();});
+}
 function abas(){
   var t=document.getElementById('tabs');t.innerHTML='';
   TABS.forEach(function(x){
@@ -2683,6 +2738,7 @@ function abas(){
       '<span class="tw"><svg viewBox="0 0 24 24">'+x[2]+'</svg>'+av+'</span>'+
       '<span>'+x[1]+'</span></button>');
     if(av)b.setAttribute('aria-label',x[1]+', '+np+' a confirmar');
+    if(x[0]==='reg')segurarParaRapidos(b);
     b.onclick=function(){
       fecharFolhas();
       /* v29: a resposta do "Buscar atualização" é sobre um toque seu, não um
@@ -4881,7 +4937,8 @@ function folhaRapidos(){
       });
       b.appendChild(w);
       b.appendChild(el('<div class="hint">Com valor, o toque <b>grava na hora</b>, com a data de hoje. '+
-        'Sem valor, abre o teclado com a categoria já escolhida.</div>'));
+        'Sem valor, abre o teclado com a categoria já escolhida. '+
+        '<span class="rapidodica">De qualquer tela, <b>segure a aba Registrar</b> para abrir esta folha.</span></div>'));
     }
     var ed=el('<button class="btnfull sec">Editar lançamentos rápidos</button>');
     ed.onclick=function(){fecharFolhas();folhaGerirRapidos();};
@@ -6815,7 +6872,7 @@ function telaCfg(){
      (a fronteira do item 43). */
   var nAt=atalhos().length;
   var ra=el('<button class="grow tap rapidoajuste"><div><div class="r1">Lançamentos rápidos</div>'+
-    '<div class="r2">Até '+MAXATAL+', no botão de raio do Registrar.</div></div>'+
+    '<div class="r2">Até '+MAXATAL+'. Abra pelo raio do Registrar ou segurando a aba Registrar.</div></div>'+
     '<div class="right"><span>'+(nAt?(nAt+' de '+MAXATAL):'nenhum')+'</span>'+ICO.chev+'</div></button>');
   ra.onclick=folhaGerirRapidos;g2.appendChild(ra);
   var rc=el('<button class="grow tap"><div><div class="r1">Categorias e sub-categorias</div>'+
