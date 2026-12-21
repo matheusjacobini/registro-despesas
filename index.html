@@ -1128,6 +1128,15 @@ button:focus-visible,input:focus-visible,select:focus-visible,[tabindex]:focus-v
 }
 .rrow .nm{font-size:15px;letter-spacing:-.01em;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rrow .ct{font-size:12px;color:var(--muted2);white-space:nowrap}
+/* v45: lançamentos rápidos. Nomes longos de propósito (armadilha 2 do
+   HANDOFF: classe curta colide). Na folha, a seta só aparece no que NÃO grava:
+   "digitar ›" leva a outra tela; o valor sem seta age ali mesmo. */
+.rapidodig{display:flex;align-items:center;gap:4px}
+.rrow .nm small.rapidosub{display:block;font-size:12px;color:var(--muted2);font-weight:400;
+  margin-top:1px;overflow:hidden;text-overflow:ellipsis}
+.rrow.rapidolinha{cursor:pointer}
+.rrow.rapidolinha:active{background:var(--fill2)}
+.rrow.rapidoindisp .ic,.rrow.rapidoindisp .nm,.rrow.rapidoindisp .ct{opacity:.55}
 .cutline{
   display:flex;align-items:center;gap:8px;padding:6px 12px;background:var(--fill);
   font-size:11px;color:var(--muted2);position:relative;
@@ -1371,10 +1380,11 @@ var SEED=[{"id":"ali","n":"Alimentação","e":"🍽️","c":"#EA580C","subs":[{"
 
 /* ---------------- utilidades ---------------- */
 var KEY='despesas.v1';
-var SCHEMA=7;
+var SCHEMA=8;
 var MAXPARC=24;      /* acima disso o app recusa: não é uso previsto */
-var MAXRETRO=24;     /* pendências de recorrência nunca olham além de 24 meses atrás */
-var BUILD='2026-12-03.1';   /* carimbo de versão, trocado a cada geração */
+var MAXRETRO=24;
+var MAXATAL=6;      /* v45: teto de lançamentos rápidos — seis cabem na folha sem rolar */     /* pendências de recorrência nunca olham além de 24 meses atrás */
+var BUILD='2026-12-20.1';   /* carimbo de versão, trocado a cada geração */
 
 function el(h){var d=document.createElement('div');d.innerHTML=h.trim();return d.firstElementChild;}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(m){
@@ -1804,6 +1814,10 @@ var ICO={
   dir:'<svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>',
   hnd:'<svg viewBox="0 0 24 24"><path d="M4 8h16M4 16h16"/></svg>',
   fechar:'<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  /* v45: o raio dos lançamentos rápidos. Não é um "+": a aba Registrar logo
+     abaixo já é um "+", e dois sinais iguais na mesma tela com sentidos
+     diferentes é pedir toque errado. */
+  raio:'<svg viewBox="0 0 24 24"><path d="M13.4 2.6 5.2 13.4h6.1l-1.1 8 8.2-10.8h-6.1z"/></svg>',
   baixo:'<svg class="cv" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
   xis:'<svg class="xs" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   funil:'<svg class="fn" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>',
@@ -1846,6 +1860,7 @@ function novoDB(){
     exp:[],
     rec:[],
     etq:[],
+    atalhos:[],
     prefs:{tema:'auto',dens:'auto',ultBackup:null,inicio:hoje(),topSubs:{},bannerOff:null}
   };
 }
@@ -1898,6 +1913,11 @@ function migrar(d){
      volta não é inofensiva: um app na versão 6 leria a base sem enxergar as
      etiquetas e o filtro simplesmente não existiria, em silêncio. */
   d.etq=d.etq||[];
+  /* formato 7 -> 8 (v45): lançamentos rápidos. Só cria a lista vazia. Nenhum
+     lançamento é lido e nada é reescrito. O formato sobe pela mesma razão das
+     etiquetas: um app no formato 7 abriria esta base, não enxergaria a lista
+     e, na primeira gravação, a apagaria calado. A guarda do item 49 impede. */
+  d.atalhos=Array.isArray(d.atalhos)?d.atalhos:[];
   /* formato 5 -> 6: estorno vinculado. Nada a converter — compra sem `est` é
      compra sem estorno, que é exatamente o que toda compra gravada até aqui
      significa. Nenhum lançamento é lido e nenhum valor é reescrito. O formato
@@ -2568,7 +2588,7 @@ function aoTopo(){
 }
 function cabecalho(){
   var L=hdr.l,R=hdr.r;
-  L.hidden=true;R.hidden=true;L.innerHTML='';R.innerHTML='';
+  L.hidden=true;R.hidden=true;L.innerHTML='';R.innerHTML='';R.removeAttribute('aria-label');
   hdr.d.innerHTML='';hdr.s.textContent='';
   /* v21: só a aba de registro reserva as duas linhas do miolo — ver o CSS. */
   hdr.el.classList.toggle('reg',S.aba==='reg');
@@ -2605,6 +2625,11 @@ function cabecalho(){
       L.onclick=function(){voltarPasso();};
     }else{
       marcaEscrita();
+      /* v45: o raio só existe no passo 1. Nos passos 2 e 3 você já escolheu
+         por onde ir; oferecer um atalho ali seria trocar de caminho no meio. */
+      R.hidden=false;R.className='hbtn right rapidobtn';R.innerHTML=ICO.raio;
+      R.setAttribute('aria-label','Lançamentos rápidos');
+      R.onclick=function(){folhaRapidos();};
     }
   }else if(S.aba==='list'){
     marcaNaEsquerda();
@@ -4757,6 +4782,295 @@ function folhaRecorrentes(){
   },{cancelar:'Fechar'});
 }
 
+/* ============================================================
+   LANÇAMENTOS RÁPIDOS (v45, formato 8)
+   ============================================================
+   Pedido de 20/12/2026: um botão no passo 1 do Registrar que abre até seis
+   lançamentos pré-definidos. Decisões tomadas sobre o mockup_v33:
+
+   - COM valor, o toque grava na hora: data de hoje, o nome vira a descrição,
+     e o toast traz o Desfazer. É o único lugar do app em que um toque só
+     cria um lançamento — por isso o Desfazer não é opcional.
+   - SEM valor, o toque cai no teclado com categoria, sub e descrição prontas.
+     Almoço e mercado não têm valor fixo; para eles o ganho é pular dois passos.
+   - Guarda só nome, categoria, sub-categoria e valor. Pagamento e etiquetas
+     ficam de fora, e só categoria de SAÍDA entra.
+   - Seis no máximo: seis linhas cabem na folha sem rolar, na altura do polegar.
+
+   Registro gravado: {id, n, cat, sub, v}. `v` em centavos; 0 = "digitar na
+   hora". Um atalho NUNCA é apagado porque a categoria foi arquivada: ele só
+   some da folha e aparece esmaecido no cadastro, dizendo por quê. Reativar a
+   categoria o traz de volta sem você refazer nada. Exclusão é outra coisa —
+   aí o atalho vai junto, e a confirmação da exclusão avisa (ver folhaEditarCat
+   e folhaEditarSub). */
+function atalhos(){return DB.atalhos||(DB.atalhos=[]);}
+/* Por que um atalho não pode ser usado agora — ou '' se pode. A pergunta é
+   feita na hora de desenhar, e não gravada: assim arquivar, reativar, mover
+   sub-categoria ou restaurar um backup nunca deixam o atalho num estado velho. */
+function motivoAtalho(a){
+  var c=cat(a.cat);
+  if(!c)return 'Categoria excluída';
+  if(c.tipo==='e')return 'Categoria de entrada';
+  if(c.arq)return 'Categoria arquivada';
+  if(a.sub){
+    var s=sub(c,a.sub);
+    if(!s)return 'Sub-categoria excluída';
+    if(s.arq)return 'Sub-categoria arquivada';
+  }
+  return '';
+}
+function atalhosUsaveis(){return atalhos().filter(function(a){return !motivoAtalho(a);});}
+
+/* O toque que grava. Monta o lançamento exatamente como `confirmar()` monta um
+   à vista de hoje — mesmos campos, nenhum a mais — para que o resto do app não
+   precise saber que ele veio de um atalho. */
+function lancarRapido(a){
+  if(motivoAtalho(a)||!(a.v>0))return;
+  var reg={id:uid('e'),d:hoje(),cat:a.cat,sub:a.sub||null,v:a.v,
+           pay:null,desc:a.n||'',ts:Date.now()};
+  DB.exp.unshift(reg);
+  if(!salvar()){DB.exp.shift();return;}
+  fecharFolhas();
+  render();
+  toast(a.n+' registrado','R$ '+brl(a.v)+' · hoje · '+nomeSub(a.cat,a.sub),'Desfazer',function(){
+    DB.exp=DB.exp.filter(function(e){return e.id!==reg.id;});
+    salvar();render();
+  });
+}
+/* O toque que NÃO grava: leva ao passo 3 já com tudo escolhido. O rascunho é
+   zerado antes — um valor, pagamento ou etiqueta deixados para trás num
+   registro abandonado não podem pegar carona num atalho que não os define. */
+function abrirRapidoSemValor(a){
+  if(motivoAtalho(a))return;
+  fecharFolhas();
+  limparRascunho();
+  S.aba='reg';S.cat=a.cat;S.sub=a.sub||null;S.desc=a.n||'';S.passo='val';
+  render();
+}
+
+function folhaRapidos(){
+  folha('Lançamentos rápidos',function(b){
+    var todos=atalhos(),L=atalhosUsaveis();
+    if(!todos.length){
+      b.appendChild(el('<div class="hint" style="font-size:14.5px;padding:2px 4px 14px">'+
+        'Nenhum lançamento rápido ainda. Café, passagem e estacionamento são os candidatos: '+
+        'o que você lança sempre igual, quase todo dia.</div>'));
+      var cr=el('<button class="btnfull">Criar lançamento rápido</button>');
+      cr.onclick=function(){fecharFolhas();var lg=folhaGerirRapidos();folhaAtalho(null,lg);};
+      b.appendChild(cr);
+      return;
+    }
+    if(!L.length){
+      /* existem, mas nenhum pode ser usado: dizer isso, em vez de uma folha vazia */
+      b.appendChild(el('<div class="hint" style="font-size:14.5px;padding:2px 4px 14px">'+
+        'Seus lançamentos rápidos estão todos com a categoria ou a sub-categoria '+
+        'indisponível. Reative-a ou troque a categoria deles.</div>'));
+    }else{
+      var w=el('<div class="optwrap rapidolista"></div>');
+      L.forEach(function(a){
+        var c=cat(a.cat);
+        var lado=a.v>0
+          ?'<span class="tag tnum tem">R$ '+brl(a.v)+'</span>'
+          :'<span class="rapidodig"><span class="tag def">digitar</span>'+ICO.chev+'</span>';
+        var o=el('<button class="opt rapidoitem" style="--c:'+c.c+'">'+
+          '<span class="ic">'+emojiSub(a.cat,a.sub)+'</span>'+
+          '<span class="nm">'+esc(a.n)+'<small>'+esc(nomeCat(a.cat)+
+            (a.sub?' · '+nomeSub(a.cat,a.sub):''))+'</small></span>'+lado+'</button>');
+        o.onclick=function(){if(a.v>0)lancarRapido(a);else abrirRapidoSemValor(a);};
+        w.appendChild(o);
+      });
+      b.appendChild(w);
+      b.appendChild(el('<div class="hint">Com valor, o toque <b>grava na hora</b>, com a data de hoje. '+
+        'Sem valor, abre o teclado com a categoria já escolhida.</div>'));
+    }
+    var ed=el('<button class="btnfull sec">Editar lançamentos rápidos</button>');
+    ed.onclick=function(){fecharFolhas();folhaGerirRapidos();};
+    b.appendChild(ed);
+  },{cancelar:'Fechar'});
+}
+
+/* O cadastro, em Ajustes › Estrutura. A ordem daqui é a ordem da folha. */
+function folhaGerirRapidos(){
+  var lista=folha('Lançamentos rápidos',function(b){
+    var L=atalhos();
+    if(!L.length){
+      b.appendChild(el('<div class="hint" style="font-size:14.5px;padding:2px 4px 14px">'+
+        'Até '+MAXATAL+' lançamentos que você faz sempre igual. Eles aparecem no raio, '+
+        'no canto da tela de registro. Com valor, um toque grava; sem valor, o toque '+
+        'abre o teclado na categoria certa.</div>'));
+    }else{
+      var host=el('<div class="reorder optwrap"></div>');
+      b.appendChild(host);
+      desenharRapidos(host,lista);
+    }
+    if(L.length>=MAXATAL){
+      /* item 41: controle desabilitado é promessa quebrada. No teto, o botão
+         some e uma frase diz como abrir vaga. */
+      b.appendChild(el('<div class="hint rapidoteto"><b>'+L.length+' de '+MAXATAL+'.</b> Para criar outro, '+
+        'exclua um destes (toque nele e use Excluir). Arraste pela alça para mudar a ordem da folha.</div>'));
+    }else{
+      if(L.length)b.appendChild(el('<div class="hint">'+L.length+' de '+MAXATAL+
+        '. Arraste pela alça para mudar a ordem em que aparecem na folha.</div>'));
+      var nv=el('<button class="btnfull sec rapidonovo">Novo lançamento rápido</button>');
+      nv.onclick=function(){folhaAtalho(null,lista);};
+      b.appendChild(nv);
+    }
+  },{cancelar:'Fechar'});
+  return lista;
+}
+function desenharRapidos(host,lista){
+  host.innerHTML='';
+  atalhos().forEach(function(a){
+    var c=cat(a.cat),mot=motivoAtalho(a);
+    var r=el('<div class="rrow rapidolinha'+(mot?' rapidoindisp':'')+'" role="button" tabindex="0" data-id="'+a.id+
+      '" style="--c:'+(c?c.c:'#78716C')+'">'+
+      '<span class="hnd">'+ICO.hnd+'</span><span class="ic">'+emojiSub(a.cat,a.sub)+'</span>'+
+      '<span class="nm">'+esc(a.n)+'<small class="rapidosub">'+
+        esc(mot?(mot+' · fica oculto'):(nomeCat(a.cat)+(a.sub?' · '+nomeSub(a.cat,a.sub):'')))+
+      '</small></span>'+
+      '<span class="ct tnum">'+(a.v>0?('R$ '+brl(a.v)):'na hora')+'</span></div>');
+    /* a alça arrasta; o resto da linha abre. O clique que segue um toque na
+       alça sem arrasto não pode abrir o formulário por baixo do dedo. */
+    r.addEventListener('click',function(ev){
+      if(ev.target.closest('.hnd'))return;
+      folhaAtalho(a,lista);
+    });
+    host.appendChild(r);
+    arrastarOrdem(r,host,-1,function(ids){
+      if(ids){
+        var antes=atalhos().slice();
+        DB.atalhos=ids.map(function(id){
+          for(var i=0;i<antes.length;i++)if(antes[i].id===id)return antes[i];return null;
+        }).filter(Boolean);
+        if(!salvar())DB.atalhos=antes;
+      }
+      desenharRapidos(host,lista);
+    });
+  });
+}
+
+/* Criar ou editar um atalho. Empilha sobre a lista e, ao terminar, devolve
+   você para ela repintada — o mesmo contrato do molde de recorrente (v44). */
+function folhaAtalho(a,pai){
+  var saidas=catsOrdenadas(false).filter(function(c){return c.tipo!=='e';});
+  if(!a&&!saidas.length){
+    alerta('Nenhuma categoria de saída ativa',
+      'Lançamento rápido só existe para saída. Reative uma categoria em Ajustes → Categorias antes.');
+    return;
+  }
+  if(!a&&atalhos().length>=MAXATAL)return;
+  var novo=!a;
+  var t=a?{n:a.n,cat:a.cat,sub:a.sub||null,v:a.v||0}
+         :{n:'',cat:saidas[0].id,sub:null,v:0};
+  function sair(){
+    if(pai&&pai.isConnected!==false&&pai.repintar){f.fechar();pai.repintar();}
+    else f.fechar();
+    render();
+  }
+  var f=folhaSobre(novo?'Novo lançamento rápido':(t.n||'Lançamento rápido'),function(b){
+    var fn=el('<div class="field"><span class="k">Nome</span><input type="text" maxlength="40" value="'+esc(t.n)+'"></div>');
+    var fc=el('<button class="field row"><span><span class="k">Categoria</span><span class="v"></span></span>'+ICO.chev+'</button>');
+    var fs=el('<button class="field row"><span><span class="k">Sub-categoria</span><span class="v"></span></span>'+ICO.chev+'</button>');
+    var lin=el('<div class="optwrap" hidden style="margin-bottom:9px"></div>');
+    var fv=el('<button class="field row tap rapidovalor"><span><span class="k">Valor (opcional)</span>'+
+      '<span class="v tnum"></span></span>'+ICO.chev+'</button>');
+    var aviso=el('<div class="hint" style="margin:2px 0 12px"></div>');
+    function escolhaEmLinha(itens,corDe,onPick){
+      lin.innerHTML='';lin.hidden=false;
+      itens.forEach(function(it){
+        var o=el('<button class="opt" style="--c:'+corDe(it)+'"><span class="ic">'+it.e+'</span><span class="nm">'+esc(it.n)+'</span><span></span></button>');
+        o.onclick=function(){onPick(it);lin.hidden=true;lin.innerHTML='';pinta();};
+        lin.appendChild(o);
+      });
+      lin.scrollIntoView({block:'nearest'});
+    }
+    /* v33/v35: o nome acompanha a sub enquanto for só o eco dela (ou vazio);
+       escrito por você, ele é seu. Mesma regra do molde de recorrente. */
+    function seguirNome(catAnt,subAnt){
+      var inp=fn.querySelector('input'),atual=inp.value.trim();
+      if(atual&&atual!==nomeSub(catAnt,subAnt))return;
+      inp.value=t.sub?nomeSub(t.cat,t.sub):'';
+    }
+    fc.onclick=function(){
+      escolhaEmLinha(catsOrdenadas(false).filter(function(c){return c.tipo!=='e';}),
+        function(c){return c.c;},
+        function(c){var ca=t.cat,sa=t.sub;t.cat=c.id;t.sub=null;seguirNome(ca,sa);});
+    };
+    fs.onclick=function(){
+      var c=cat(t.cat),ss=subsAtivas(c);if(!ss.length)return;
+      escolhaEmLinha(ss,function(){return c.c;},
+        function(sNovo){var ca=t.cat,sa=t.sub;t.sub=sNovo.id;seguirNome(ca,sa);});
+    };
+    fv.onclick=function(){
+      folhaValor('Valor do lançamento rápido',t.v||0,
+        {semSinal:true,zeroOk:true,rotulo:'Valor (zero = digitar na hora)',
+         acao:t.v>0?{txt:'Sem valor',fn:function(){t.v=0;pinta();}}:null},
+        function(v){t.v=Math.max(0,v);pinta();});
+    };
+    function pinta(){
+      var c=cat(t.cat);
+      fc.querySelector('.v').textContent=c?(c.e+' '+c.n+(c.arq?' (arquivada)':'')):'escolher';
+      var s=t.sub?sub(c,t.sub):null;
+      fs.querySelector('.v').textContent=s?(s.e+' '+s.n+(s.arq?' (arquivada)':''))
+        :(subsAtivas(c).length?'escolher':'sem sub-categorias');
+      fv.querySelector('.v').textContent=t.v>0?('R$ '+brl(t.v)):'sem valor · digitar na hora';
+      aviso.innerHTML='O <b>nome vira a descrição</b> do lançamento, e a data é sempre a do dia. '+
+        (t.v>0?'Com valor, o toque grava na hora.':'Sem valor, o toque abre o teclado em vez de gravar.');
+    }
+    pinta();
+    [fn,fc,fs,lin,fv,aviso].forEach(function(n){b.appendChild(n);});
+
+    /* O que falta para salvar aparece AQUI, logo acima do botão, e não num
+       alerta: o alerta deste app é uma folha comum, e o "Entendi" dele fecha
+       todas — levaria embora o formulário com o que você já escolheu. */
+    var falta=el('<div class="hint rapidofalta" hidden style="color:var(--danger);margin:0 0 10px"></div>');
+    function recusar(msg){falta.textContent=msg;falta.hidden=false;falta.scrollIntoView({block:'nearest'});}
+    b.appendChild(falta);
+    var ok=el('<button class="btnfull rapidosalvar">Salvar</button>');
+    ok.onclick=function(){
+      var nome=(fn.querySelector('input').value||'').trim();
+      var c=cat(t.cat);
+      if(!nome){recusar('Falta o nome: é ele que aparece na folha e vira a descrição.');return;}
+      if(!c||c.arq||c.tipo==='e'){recusar('Escolha uma categoria de saída ativa.');return;}
+      if(subsAtivas(c).length&&!(t.sub&&sub(c,t.sub)&&!sub(c,t.sub).arq)){
+        recusar('Falta a sub-categoria: esta categoria tem, e o registro normal também pediria.');return;}
+      if(!subsAtivas(c).length)t.sub=null;
+      var v=Math.max(0,t.v||0);
+      if(novo){
+        if(atalhos().length>=MAXATAL)return;
+        var a2={id:uid('a'),n:nome,cat:t.cat,sub:t.sub,v:v};
+        atalhos().push(a2);
+        if(!salvar()){DB.atalhos.pop();return;}
+        sair();
+        toast('Lançamento rápido criado',nome+(v>0?(' · R$ '+brl(v)):' · digitar na hora'),'Desfazer',function(){
+          DB.atalhos=atalhos().filter(function(x){return x.id!==a2.id;});salvar();render();});
+      }else{
+        var antes=JSON.parse(JSON.stringify(a));
+        a.n=nome;a.cat=t.cat;a.sub=t.sub;a.v=v;
+        if(!salvar()){for(var k in antes)a[k]=antes[k];return;}
+        sair();
+        toast('Lançamento rápido atualizado',nome,'Desfazer',function(){
+          for(var k2 in antes)a[k2]=antes[k2];salvar();render();});
+      }
+    };
+    b.appendChild(ok);
+    if(!novo){
+      /* v44: excluir grava na hora, fecha o formulário e volta para a lista,
+         com Desfazer. Sem confirmação: o Desfazer devolve na mesma posição. */
+      var del=el('<button class="btnfull dan rapidoexcluir">Excluir</button>');
+      del.onclick=function(){
+        var antesL=atalhos().slice();
+        DB.atalhos=antesL.filter(function(x){return x.id!==a.id;});
+        if(!salvar()){DB.atalhos=antesL;return;}
+        sair();
+        toast('Lançamento rápido excluído',a.n,'Desfazer',function(){
+          DB.atalhos=antesL;salvar();render();});
+      };
+      b.appendChild(del);
+    }
+  },{cancelar:'Cancelar'});
+}
+
 /* Cria ou edita um molde. `base` prefixa os campos quando vem de um lançamento.
    `pai`, quando vem, é a folha de onde você saiu: o molde EMPILHA sobre ela e,
    ao salvar, devolve você para lá repintada — em vez de fechar as duas e te
@@ -6495,6 +6809,15 @@ function telaCfg(){
   var ro=el('<button class="grow tap"><div><div class="r1">Ordem das categorias</div>'+
     '<div class="r2">As '+L.mostra+' primeiras viram botão na tela de registro.</div></div>'+ICO.chev+'</button>');
   ro.onclick=folhaOrdem;g2.appendChild(ro);
+  /* v45: os lançamentos rápidos moram AQUI, colados na ordem das categorias,
+     porque são da mesma família: os dois decidem o que a tela de registro
+     oferece. Não é Planejar — nada aqui é compromisso em reais para o futuro
+     (a fronteira do item 43). */
+  var nAt=atalhos().length;
+  var ra=el('<button class="grow tap rapidoajuste"><div><div class="r1">Lançamentos rápidos</div>'+
+    '<div class="r2">Até '+MAXATAL+', no botão de raio do Registrar.</div></div>'+
+    '<div class="right"><span>'+(nAt?(nAt+' de '+MAXATAL):'nenhum')+'</span>'+ICO.chev+'</div></button>');
+  ra.onclick=folhaGerirRapidos;g2.appendChild(ra);
   var rc=el('<button class="grow tap"><div><div class="r1">Categorias e sub-categorias</div>'+
     '<div class="r2">'+DB.cats.filter(function(c){return !c.arq;}).length+' categorias · '+
     DB.cats.reduce(function(a,c){return a+c.subs.filter(function(s){return !s.arq;}).length;},0)+' sub-categorias</div></div>'+ICO.chev+'</button>');
@@ -6668,7 +6991,11 @@ function desenharOrdem(host,corte){
     arrastarOrdem(r,host,corte);
   });
 }
-function arrastarOrdem(row,host,corte){
+/* v45: `aoSoltar`, quando vem, recebe a nova ordem de ids (ou null, se nada
+   mudou) e cuida de gravar e redesenhar. É o que deixa a lista dos lançamentos
+   rápidos usar o mesmo arrasto da ordem das categorias, sem um segundo jeito
+   de arrastar que possa divergir deste. Sem ele, nada muda. */
+function arrastarOrdem(row,host,corte,aoSoltar){
   var hnd=row.querySelector('.hnd');
   hnd.addEventListener('pointerdown',function(ev){
     ev.preventDefault();
@@ -6698,11 +7025,13 @@ function arrastarOrdem(row,host,corte){
       hnd.removeEventListener('pointercancel',up);
       rows.forEach(function(r){r.style.transform='';});
       row.classList.remove('drag');
+      var ids=null;
       if(alvo!==i0){
-        var ids=rows.map(function(r){return r.dataset.id;});
+        ids=rows.map(function(r){return r.dataset.id;});
         var m=ids.splice(i0,1)[0];ids.splice(alvo,0,m);
-        DB.ordem=ids;salvar();
       }
+      if(aoSoltar){aoSoltar(ids);return;}
+      if(ids){DB.ordem=ids;salvar();}
       desenharOrdem(host,corte);
     }
     hnd.addEventListener('pointermove',mv);
@@ -6963,7 +7292,12 @@ function folhaEditarCat(c,pai){
           alerta('Não dá para excluir','Existem lançamentos nesta categoria. Excluí-la apagaria o histórico deles. Arquive: ela some da tela de registro e continua aparecendo nos resumos antigos.');
           return;
         }
-        confirmar2('Excluir '+c.n+'?','Nenhum lançamento usa esta categoria. A exclusão é definitiva.','Excluir',true,function(){
+        /* v45: excluir a categoria leva junto os lançamentos rápidos dela — um
+           atalho para uma categoria que não existe não tem conserto. A
+           confirmação diz isso antes, e o Desfazer devolve os dois. */
+        var nAtC=atalhos().filter(function(a){return a.cat===c.id;}).length;
+        confirmar2('Excluir '+c.n+'?','Nenhum lançamento usa esta categoria. A exclusão é definitiva.'+
+          (nAtC?(' Leva junto '+(nAtC===1?'1 lançamento rápido':(nAtC+' lançamentos rápidos'))+'.'):''),'Excluir',true,function(){
           /* v20 (2.11): excluir um lançamento tem toast e desfazer; excluir uma
              categoria — que leva junto as sub-categorias — não tinha nenhum dos
              dois. Guardamos a categoria inteira E a posição dela na ordem, senão
@@ -6972,6 +7306,8 @@ function folhaEditarCat(c,pai){
           for(k=0;k<DB.cats.length;k++)if(DB.cats[k].id===c.id){iCat=k;copia=DB.cats[k];break;}
           DB.cats=DB.cats.filter(function(x){return x.id!==c.id;});
           DB.ordem=DB.ordem.filter(function(x){return x!==c.id;});
+          var atAntes=atalhos().slice();
+          DB.atalhos=atAntes.filter(function(a){return a.cat!==c.id;});
           salvar();
           if(pai)sair();else render();
           toast('Categoria excluída',c.n+' · '+(copia&&copia.subs?copia.subs.length:0)+
@@ -6980,6 +7316,7 @@ function folhaEditarCat(c,pai){
               if(!copia)return;
               DB.cats.splice(Math.min(Math.max(iCat,0),DB.cats.length),0,copia);
               DB.ordem.splice(Math.min(Math.max(iOrd,0),DB.ordem.length),0,c.id);
+              DB.atalhos=atAntes;
               salvar();render();
             });
         },pai&&fEd);
@@ -7055,6 +7392,10 @@ function folhaEditarSub(c,s,pai){
         if(destino.id!==c.id){
           c.subs=c.subs.filter(function(x){return x.id!==s.id;});
           destino.subs.push(s);
+          /* v45: o atalho segue a sub para a categoria nova. Sem isto ele
+             apontaria para uma sub que não mora mais na categoria dele e
+             ficaria "Sub-categoria excluída" sem ninguém ter excluído nada. */
+          atalhos().forEach(function(a){if(a.sub===s.id)a.cat=destino.id;});
         }
       }
       salvar();sair();
@@ -7068,8 +7409,12 @@ function folhaEditarSub(c,s,pai){
       var del=el('<button class="btnfull dan">Excluir sub-categoria</button>');
       del.onclick=function(){
         if(usada){if(pai){f.fechar();}else{fecharFolhas();}alerta('Não dá para excluir','Existem lançamentos nesta sub-categoria. Arquive em vez de excluir — o histórico continua correto.');return;}
-        confirmar2('Excluir '+s.n+'?','Nenhum lançamento usa esta sub-categoria.','Excluir',true,function(){
-          c.subs=c.subs.filter(function(x){return x.id!==s.id;});salvar();
+        var nAtS=atalhos().filter(function(a){return a.sub===s.id;}).length;
+        confirmar2('Excluir '+s.n+'?','Nenhum lançamento usa esta sub-categoria.'+
+          (nAtS?(' Leva junto '+(nAtS===1?'1 lançamento rápido':(nAtS+' lançamentos rápidos'))+'.'):''),'Excluir',true,function(){
+          c.subs=c.subs.filter(function(x){return x.id!==s.id;});
+          DB.atalhos=atalhos().filter(function(a){return a.sub!==s.id;});
+          salvar();
           if(pai)sair();else render();},pai&&f);
       };
       b.appendChild(del);
@@ -7225,7 +7570,10 @@ function pacoteJSON(){
     cats:DB.cats,ordem:DB.ordem,exp:DB.exp,rec:DB.rec||[],metas:DB.metas||[],
     /* v27: `etq` entra AQUI e em restaurarJSON(), pelo mesmo motivo escrito
        acima para `metas`. É a terceira coleção a passar por esta armadilha. */
-    etq:DB.etq||[],prefs:DB.prefs
+    etq:DB.etq||[],
+    /* v45: `atalhos` é a quarta coleção desta armadilha. Sem esta linha, o
+       backup levaria tudo menos os lançamentos rápidos. */
+    atalhos:DB.atalhos||[],prefs:DB.prefs
   },null,1);
 }
 function compartilharJSON(){
@@ -7298,7 +7646,7 @@ function restaurarJSON(){
       ' categorias'+(nRec?(' e '+nRec+(nRec===1?' recorrente':' recorrentes')):'')+
       '. Saem os '+DB.exp.length+' lançamentos atuais deste aparelho. A substituição é total.','Restaurar',true,function(){
       DB=migrar({v:SCHEMA,cats:d.cats,ordem:d.ordem,exp:d.exp,rec:d.rec||[],
-                 metas:d.metas||[],etq:d.etq||[],prefs:d.prefs||{}});
+                 metas:d.metas||[],etq:d.etq||[],atalhos:d.atalhos||[],prefs:d.prefs||{}});
       salvar();S.aba='list';S.periodo='tudo';render();
       toast('Backup restaurado',d.exp.length+' lançamentos carregados.','',null);
     });
@@ -7577,6 +7925,11 @@ try{
     window.__v13={S:S,fatiasRosca:fatiasRosca,roscaHTML:roscaHTML,
                   resumoLista:resumoLista,RO_CIRC:RO_CIRC,
                   get ladoSum(){return S.ladoSum;}};
+    /* v45: lançamentos rápidos. Só leitura e a função pura do motivo — os
+       cenários da suíte v39 passam pela interface, como o uso de verdade. */
+    window.__v45={atalhos:function(){return DB.atalhos;},motivoAtalho:motivoAtalho,
+                  MAXATAL:MAXATAL,SCHEMA:SCHEMA,pacoteJSON:pacoteJSON,
+                  get S(){return S;},get DB(){return DB;}};
   }
 }catch(e){}
 })();
